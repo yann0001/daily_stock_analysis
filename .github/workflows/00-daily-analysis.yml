@@ -35,8 +35,7 @@ jobs:
   analyze:
     if: github.ref == 'refs/heads/main' && github.repository == 'yann0001/daily_stock_analysis'
     runs-on: ubuntu-latest
-    # 兼容误将 STOCK_LIST 配到同名 Environment variables 的场景；
-    # 推荐位置仍是 Settings -> Secrets and variables -> Actions -> Repository variables。
+    # 沿用已有环境，分析所需的四个值从 Secrets 注入。
     environment: STOCK_LIST
     # 添加超时限制，防止任务卡死
     timeout-minutes: ${{ fromJSON(vars.ANALYSIS_TIMEOUT_MINUTES || '30') }}
@@ -66,6 +65,12 @@ jobs:
         run: |
           mkdir -p data logs reports
 
+      - name: 验证报告加密证书
+        env:
+          REPORT_CERT: ${{ vars.REPORT_CERT_PEM }}
+        run: |
+          printf '%s\n' "$REPORT_CERT" | openssl x509 -noout -checkend 3600
+
       - name: 执行股票分析
         id: analysis
         env:
@@ -76,6 +81,13 @@ jobs:
           MODE: ${{ inputs.mode || 'full' }}
           FORCE_RUN: ${{ inputs.force_run || false }}
           TZ: Asia/Shanghai
+          MAX_WORKERS: '1'
+          ENABLE_CHIP_DISTRIBUTION: 'false'
+          ENABLE_CHIP_ESTIMATE: 'false'
+          MARKET_REVIEW_REGION: 'cn'
+          REPORT_TYPE: 'simple'
+          LOG_LEVEL: INFO
+          GEMINI_REQUEST_DELAY: '3.0'
         shell: bash
         run: |
           set -eu
@@ -85,7 +97,7 @@ jobs:
               exit 1
             fi
           done
-          args=()
+          args=(main.py)
           case "$MODE" in
             market-only) args+=(--market-review) ;;
             stocks-only) args+=(--no-market-review) ;;
@@ -96,14 +108,18 @@ jobs:
           # No stock codes, raw reports, or vendor responses in public logs.
           log="$RUNNER_TEMP/analysis.log"
           rc=0
-          python main.py "${args[@]}" >"$log" 2>&1 || rc=$?
+          python "${args[@]}" >"$log" 2>&1 || rc=$?
           sent=$(grep -c 'Feishu Webhook message sent successfully' "$log" || true)
           reports=$(find reports -type f -size +0c | wc -l)
           echo "Feishu confirmations: $sent. Report files: $reports. Exit: $rc."
-          echo "飞书成功回执 $sent 次，报告文件 $reports 个，退出码 $rc。" >> "$GITHUB_STEP_SUMMARY"
+          echo "飞书成功回执 $sent 次，报告文件 $reports 个，退出码 ${rc}。" >> "$GITHUB_STEP_SUMMARY"
           if [[ "$rc" == 0 && "$FORCE_RUN" != true ]] && grep -qE 'All .*markets .*closed today, skipping run' "$log"; then
             echo "Markets closed."
             exit 0
+          fi
+          if grep -Eq 'Succeeded: [0-9]+, failed: [1-9][0-9]*, elapsed:|Decision dashboard push failed|Failed to send merged notification|Notification dispatch completed: [0-9]+ succeeded, [1-9][0-9]* failed|Analysis pipeline execution failed:|component=market_review action=failed|action=send_notification status=failed|Failed to send market review notification using reused market context|Feishu chunk [0-9]+/[0-9]+ send failed' "$log"; then
+            echo "::error::Some analysis or delivery steps failed. Check encrypted diagnostics."
+            exit 1
           fi
           if [[ "$sent" -eq 0 || "$rc" -ne 0 || "$reports" -eq 0 ]]; then
             echo "::error::Check encrypted diagnostics before retrying. Do not resend confirmed messages."
