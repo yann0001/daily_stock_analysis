@@ -129,3 +129,23 @@ jobs:
 
           run()
           PYTHON
+
+  maintain-schedule:
+    if: github.event_name == 'schedule' && github.repository == 'yann0001/daily_stock_analysis' && github.ref == 'refs/heads/main'
+    permissions:
+      actions: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Refresh active schedules only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Refresh active schedules only, without making synthetic commits.
+          for file in yann-sync.yml 00-daily-analysis.yml; do
+            path="repos/$GITHUB_REPOSITORY/actions/workflows/$file"
+            if [[ $(gh api "$path" --jq .state) == active ]]; then
+              gh api --silent --method PUT "$path/enable"
+            fi
+          done
