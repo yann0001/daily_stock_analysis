@@ -531,3 +531,5 @@ A: Each run takes about 2-5 minutes, 22 workdays per month = 44-110 minutes, wel
 Weekdays at 18:17 in Asia/Shanghai, this fork uses the existing stock list, Gemini, Tavily and Feishu secrets. Manual runs can override the market calendar. Only encrypted reports remain available for three days. Set REPORT_CERT_PEM to the public recipient certificate and keep the private key offline. Check Feishu delivery before retries.
 
 Use standard analysis to limit multi-step tool calls. This fork uses Gemini 3.5 Flash-Lite and separates stock analysis from the market review. Full mode still runs both. Retry only the missing part after confirming prior delivery.
+
+Use per-symbol Yahoo Finance quotes for Hong Kong stocks to avoid blocking on a full-market snapshot. For partial delivery, confirm that the watchlist order has not changed. Select stocks-only and force_run, then enter only unsent one-based positions separated by commas in positions. Never enter symbols. A blank selection keeps the full list.

@@ -17,6 +17,11 @@ on:
           - full          # 完整分析（股票+大盘）
           - market-only   # 仅大盘复盘
           - stocks-only   # 仅股票分析
+      positions:
+        description: '仅股票强制补跑时可填未发送项的位置（从 1 开始，英文逗号分隔，勿填股票代码）'
+        required: false
+        type: string
+        default: ''
       force_run:
         description: '强制运行（跳过交易日检查）'
         required: false
@@ -503,6 +508,9 @@ jobs:
           MODE: ${{ inputs.mode || 'full' }}
           FORCE_RUN: ${{ inputs.force_run || false }}
           TZ: Asia/Shanghai
+          # Avoid a full-market HK snapshot when only a few quotes are needed.
+          FUTU_HK_REALTIME_SOURCE_PRIORITY: 'yfinance'
+          RETRY_POSITIONS: ${{ inputs.positions || '' }}
           AGENT_MODE: 'false'
           DAILY_MARKET_CONTEXT_ENABLED: 'false'
           REPORT_INTEGRITY_RETRY: '0'
@@ -516,6 +524,28 @@ jobs:
               exit 1
             fi
           done
+          if [[ -n "${RETRY_POSITIONS:-}" ]]; then
+            if [[ "$MODE" != stocks-only || "$FORCE_RUN" != true ]]; then
+              echo "::error::Positions require a forced stocks-only run."
+              exit 2
+            fi
+            # Slice the secret in memory. Never expose the selected symbols to logs or argv.
+            STOCK_LIST=$(python - <<'PYTHON'
+          import os
+          import re
+          from src.services.stock_list_parser import split_stock_list
+          values = split_stock_list(os.environ["STOCK_LIST"])
+          selection = os.environ["RETRY_POSITIONS"]
+          if not re.fullmatch(r"[1-9][0-9]{0,4}(,[1-9][0-9]{0,4})*", selection):
+              raise SystemExit("Invalid positions")
+          indexes = [int(n) - 1 for n in selection.split(",")]
+          if len(set(indexes)) != len(indexes) or max(indexes) >= len(values):
+              raise SystemExit("Duplicate or out-of-range positions")
+          print(",".join(values[n] for n in indexes))
+          PYTHON
+            )
+            export STOCK_LIST
+          fi
           # Keep diagnostics local to the runner. Never print symbols or vendor responses.
           {
           echo "【AI 配置】"

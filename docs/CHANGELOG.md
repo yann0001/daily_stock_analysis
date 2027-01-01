@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- [修复] 定时分析逐只获取普通港股报价，支持按自选股位置仅补发未送达的报告。
+
 - [修复] 恒生科技指数使用港股指数行情读取日线和报价，数据获取失败时保留原始错误。
 
 - [修复] 分叉的定时分析使用 Flash-Lite，将大盘复盘和个股推理分开，检测部分超时，避免将已发出大盘报告误判为个股分析完成。
