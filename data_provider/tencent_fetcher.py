@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, NamedTuple, Optional
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import requests
@@ -24,7 +25,8 @@ except ImportError:  # pragma: no cover - dependency is present in supported ins
 from src.core.trading_calendar import get_market_now
 from src.data.stock_index_loader import get_active_a_share_stock_codes
 
-from .base import BaseFetcher, DataFetchError, STANDARD_COLUMNS, normalize_stock_code, is_bse_code
+from .base import BaseFetcher, DataFetchError, STANDARD_COLUMNS, normalize_stock_code, is_bse_code, is_hstech_code
+from .realtime_types import RealtimeSource, UnifiedRealtimeQuote
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +136,35 @@ class TencentFetcher(BaseFetcher):
         if pct_chg_missing_dates:
             normalized.attrs["pct_chg_missing_dates"] = pct_chg_missing_dates
         return normalized
+
+    def get_realtime_quote(self, stock_code: str) -> Optional[UnifiedRealtimeQuote]:
+        """Fetch the Hang Seng TECH index using its own Hong Kong quote identity."""
+        if not is_hstech_code(stock_code):
+            return None
+        symbol = _to_tencent_symbol(stock_code)
+        content = self._request_quotes((symbol,), timeout=self._HTTP_TIMEOUT_SECONDS).strip()
+        match = re.fullmatch(r'v_hkHSTECH="([^"]*)";', content)
+        if not match:
+            return None
+        fields = match[1].split("~")
+        if len(fields) < 35 or fields[2] != "HSTECH":
+            return None
+        price, previous = _quote_number(fields[3]), _quote_number(fields[4])
+        if not price or not previous or price <= 0 or previous <= 0:
+            return None
+        try:
+            timestamp = datetime.strptime(fields[30], "%Y/%m/%d %H:%M:%S").replace(
+                tzinfo=ZoneInfo("Asia/Hong_Kong")
+            )
+        except ValueError:
+            return None
+        return UnifiedRealtimeQuote(
+            code=stock_code, name=fields[1], source=RealtimeSource.TENCENT,
+            quote_date=timestamp.date().isoformat(), provider_timestamp=timestamp.isoformat(),
+            market="hk", price=price, pre_close=previous, change_amount=price - previous,
+            change_pct=100 * (price / previous - 1), open_price=_quote_number(fields[5]),
+            high=_quote_number(fields[33]), low=_quote_number(fields[34]),
+        )
 
     def get_market_stats(
         self, *, allow_cache: bool = True, require_close: bool = False,
@@ -305,6 +336,8 @@ def _parse_market_quote(
 
 def _to_tencent_symbol(stock_code: str) -> str:
     raw_code = (stock_code or "").strip().upper()
+    if is_hstech_code(raw_code):
+        return "hkHSTECH"
     code = normalize_stock_code(stock_code)
     if not code or not code.isdigit() or len(code) != 6:
         return ""
@@ -441,8 +474,9 @@ def _extract_kline_rows(payload: dict[str, Any], *, symbol: str) -> list[dict[st
                 "close": row[2],
                 "high": row[3],
                 "low": row[4],
-                "volume": _lots_to_shares(row[5], symbol),
-                "amount": amount,
+                # For hkHSTECH the sixth field is turnover, not A-share lots.
+                "volume": None if symbol == "hkHSTECH" else _lots_to_shares(row[5], symbol),
+                "amount": row[5] if symbol == "hkHSTECH" else amount,
             }
         )
     return result

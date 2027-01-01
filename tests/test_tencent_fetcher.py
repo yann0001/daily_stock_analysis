@@ -249,6 +249,43 @@ def test_tencent_symbol_conversion_supports_a_share_markets() -> None:
     assert _to_tencent_symbol("sz399001") == "sz399001"
 
 
+def test_hstech_uses_hk_index_bars_and_never_converts_turnover_to_shares():
+    from src.core.trading_calendar import get_market_for_stock
+
+    manager = DataFetcherManager(fetchers=[TencentFetcher()])
+    assert get_market_for_stock("HSTECH") == "hk"
+    assert manager.get_stock_name("HSTECH", allow_realtime=False) == "恒生科技指数"
+    rows = [["2026-12-31", "3493.44", "3528.55", "3528.98", "3488.22", "29404933619"]]
+    with patch("data_provider.tencent_fetcher.requests.get") as request:
+        request.return_value.json.return_value = {"data": {"hkHSTECH": {"day": rows}}}
+        bars, source = manager.get_daily_data("HSTECH", end_date="2026-12-31")
+    assert request.call_args.kwargs["params"]["param"].startswith("hkHSTECH,day,")
+    assert source == "TencentFetcher"
+    assert bars.iloc[0]["close"] == 3528.55
+    assert bars.iloc[0]["amount"] == 29404933619
+    assert pd.isna(bars.iloc[0]["volume"])
+
+
+def test_hstech_quote_uses_provider_date_and_rejects_mismatched_symbols():
+    fetcher = TencentFetcher()
+    fields = [""] * 35
+    fields[1:6] = ["恒生科技指数", "HSTECH", "3528.55", "3525.40", "3493.44"]
+    fields[30] = "2026/12/31 11:59:59"
+    fields[33:35] = ["3528.98", "3488.22"]
+    with patch.object(fetcher, "_request_quotes") as request:
+        request.return_value = f'v_hkHSTECH="{"~".join(fields)}";'
+        quote = fetcher.get_realtime_quote("HSTECH")
+        assert quote.market == "hk"
+        assert quote.price == 3528.55
+        assert quote.quote_date == "2026-12-31"
+        assert quote.provider_timestamp == "2026-12-31T11:59:59+08:00"
+        original = request.return_value
+        request.return_value = original.replace(fields[30], "invalid")
+        assert fetcher.get_realtime_quote("HSTECH") is None
+        request.return_value = original.replace("~HSTECH~", "~OTHER~")
+        assert fetcher.get_realtime_quote("HSTECH") is None
+
+
 def test_tencent_fetcher_preserves_explicit_index_market_for_daily_request() -> None:
     payload = {
         "data": {

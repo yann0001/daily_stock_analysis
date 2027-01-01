@@ -581,3 +581,5 @@ A: 每次运行约 2-5 分钟，一个月 22 个工作日 = 44-110 分钟，远�
 ## 个人分叉的定时任务
 
 本分叉以工作流文件为准。北京时间周一至周五 18:17 使用已有 STOCK_LIST、GEMINI_API_KEY、TAVILY_API_KEYS 和 FEISHU_WEBHOOK_URL，正常运行遵守交易日检查。手动运行可选择范围并强制执行。公开日志只显示统计，REPORT_CERT_PEM 仓库变量保存接收方 PEM 公钥证书。下载的 daily.cms 保留三天，使用本地私钥执行 `openssl cms -decrypt -binary -inform DER -in daily.cms -inkey report-key.pem -out daily.tar.gz`。私钥不得上传。先核实飞书回执再考虑重试。
+
+使用普通分析模式限制多轮工具调用。分叉默认使用 Gemini 3.5 Flash-Lite。个股不在分析过程中重复生成大盘上下文，完整模式仍独立运行大盘复盘。补发之前核对已成功的飞书回执，只选择缺失的部分。

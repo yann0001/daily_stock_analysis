@@ -47,7 +47,7 @@ from tenacity import (
 from src.patches.eastmoney_patch import eastmoney_patch
 from src.config import get_config
 from src.services.stock_list_parser import ParseStatus, parse_analysis_target
-from .base import BaseFetcher, DataFetchError, RateLimitError, STANDARD_COLUMNS, is_bse_code, is_st_stock, is_kc_cy_stock, normalize_stock_code
+from .base import BaseFetcher, DataFetchError, RateLimitError, STANDARD_COLUMNS, is_bse_code, is_hstech_code, is_st_stock, is_kc_cy_stock, normalize_stock_code
 from .board_rankings import BOARD_MOVERS_SAMPLE_SOURCE, is_broad_hotspot_board
 from .realtime_types import (
     UnifiedRealtimeQuote, ChipDistribution, RealtimeSource, chip_unavailable, chip_error_code,
@@ -224,7 +224,7 @@ def is_hk_stock_code(stock_code: str) -> bool:
     Returns:
         True if HK stock, False otherwise
     """
-    return _is_hk_code(stock_code)
+    return is_hstech_code(stock_code) or _is_hk_code(stock_code)
 
 
 def _is_us_code(stock_code: str) -> bool:

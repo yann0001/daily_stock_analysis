@@ -273,6 +273,25 @@ class PipelineMarketDatePropagationTestCase(unittest.TestCase):
         self.assertEqual(mock_target.call_args.args[0], "cn")
         mock_market.assert_not_called()
 
+    def test_early_error_does_not_mask_original_exception(self) -> None:
+        pipeline = _analysis_pipeline("HSTECH", "恒生科技指数")
+        with patch.object(pipeline, "_resolve_stock_market", side_effect=ValueError("market error")):
+            with self.assertLogs("src.core.pipeline", level="ERROR") as logs:
+                result = pipeline.analyze_stock("HSTECH", ReportType.SIMPLE, "early-error")
+        self.assertIsNone(result)
+        self.assertIn("market error", logs.output[0])
+        self.assertIn("HSTECH", logs.output[0])
+
+    def test_hstech_uses_hk_calendar_and_skips_equity_fundamentals(self) -> None:
+        target = parse_analysis_target("HSTECH")
+        pipeline = _analysis_pipeline("HSTECH", "恒生科技指数")
+        pipeline.fetcher_manager.get_stock_name.return_value = "恒生科技指数"
+        self.assertEqual(pipeline._resolve_stock_market("HSTECH", analysis_target=target), "hk")
+        result = pipeline.analyze_stock("HSTECH", ReportType.SIMPLE, "hk-index", analysis_target=target)
+        self.assertIsNotNone(result)
+        pipeline.fetcher_manager.get_fundamental_context.assert_not_called()
+        pipeline.fetcher_manager.get_chip_distribution.assert_not_called()
+
     def test_v4_stock_still_uses_market_for_stock(self) -> None:
         with patch(
             "src.core.pipeline.get_effective_trading_date",
@@ -401,23 +420,28 @@ class PipelineCapabilityMatrixTestCase(unittest.TestCase):
         executor.run.return_value = MagicMock(model="test-model", runtime_facts=None)
         mock_build_executor.return_value = executor
         pipeline._filter_agent_tools_for_index = MagicMock(return_value=executor)
-        target = _index_target("930955.CSI")
+        for code, name, target in (
+            ("csi930955", "红利低波100", _index_target("930955.CSI")),
+            ("HSTECH", "恒生科技指数", parse_analysis_target("HSTECH")),
+        ):
+            with self.subTest(code=code):
+                pipeline._filter_agent_tools_for_index.reset_mock()
+                pipeline._ensure_agent_history.reset_mock()
+                result = pipeline._analyze_with_agent(
+                    code=code,
+                    report_type=MagicMock(value="simple"),
+                    query_id="q-agent-index",
+                    stock_name=name,
+                    realtime_quote=None,
+                    chip_data=None,
+                    analysis_target=target,
+                )
 
-        result = pipeline._analyze_with_agent(
-            code="csi930955",
-            report_type=MagicMock(value="simple"),
-            query_id="q-agent-index",
-            stock_name="红利低波100",
-            realtime_quote=None,
-            chip_data=None,
-            analysis_target=target,
-        )
-
-        self.assertIsNone(result)
-        pipeline._filter_agent_tools_for_index.assert_called_once_with(executor)
-        pipeline._ensure_agent_history.assert_called_once_with(
-            "csi930955", analysis_target=target
-        )
+                self.assertIsNone(result)
+                pipeline._filter_agent_tools_for_index.assert_called_once_with(executor)
+                pipeline._ensure_agent_history.assert_called_once_with(
+                    code, analysis_target=target
+                )
 
 
 class PipelineSniperSanityTestCase(unittest.TestCase):

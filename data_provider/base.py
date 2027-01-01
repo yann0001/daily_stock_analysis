@@ -185,6 +185,11 @@ def _is_us_market(code: str) -> bool:
     return is_us_index_code(normalized) or is_us_stock_code(normalized)
 
 
+def is_hstech_code(code: str) -> bool:
+    """Only the Hang Seng TECH index itself, never its tracking ETFs."""
+    return (code or "").strip().upper() == "HSTECH"
+
+
 def _is_hk_market(code: str) -> bool:
     """
     判定是否为港股代码。
@@ -195,6 +200,8 @@ def _is_hk_market(code: str) -> bool:
     函数对裸港股码的位数范围保持一致。
     """
     normalized = (code or "").strip().upper()
+    if is_hstech_code(normalized):
+        return True
     if normalized.endswith(".HK"):
         base = normalized[:-3]
         return base.isdigit() and 1 <= len(base) <= 5
@@ -2653,7 +2660,11 @@ class DataFetcherManager:
         is_kr = (not is_us) and (not is_hk) and _is_kr_market(stock_code)
         is_tw = (not is_us) and (not is_hk) and _is_tw_market(stock_code)
         market = _market_tag(stock_code)
-        if market != "cn":
+        if is_hstech_code(stock_code):
+            # Tencent has daily index bars. Yahoo's HSTECH.HK may only return a
+            # single snapshot, and numeric HK equity providers cannot resolve it.
+            fetchers = [f for f in fetchers if f.name == "TencentFetcher"]
+        elif market != "cn":
             fetchers = self._filter_daily_fetchers_for_market(fetchers, market)
         fetchers = self._filter_fetchers_by_capability(fetchers, capability="daily_data")
         total_fetchers = len(fetchers)
@@ -3268,6 +3279,11 @@ class DataFetcherManager:
         is_tw = (not is_us) and (not is_hk) and _is_tw_market(stock_code)
 
         is_au = is_suffix_market_symbol(stock_code, "au")
+        if is_hstech_code(stock_code):
+            quote = self._try_fetcher_quote(stock_code, "TencentFetcher", **target_kwargs)
+            return self._enrich_realtime_quote(
+                quote, realtime_cache_ttl=getattr(config, "realtime_cache_ttl", None)
+            )
         if is_jp or is_kr or is_tw or is_au:
             market_label = "AU" if is_au else "JP" if is_jp else "KR" if is_kr else "TW"
             quote = self._try_fetcher_quote(stock_code, "YfinanceFetcher", **target_kwargs)
@@ -4057,6 +4073,8 @@ class DataFetcherManager:
 
         # Normalize code (strip SH/SZ prefix etc.)
         stock_code = normalize_stock_code(stock_code)
+        if is_hstech_code(stock_code):
+            return "恒生科技指数"
         static_name = lookup_static_stock_name(stock_code, STOCK_NAME_MAP)
 
         # 1. 先检查缓存

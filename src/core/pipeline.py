@@ -32,7 +32,7 @@ from src.config import FUNDAMENTAL_STAGE_TIMEOUT_SECONDS_DEFAULT, get_config, Co
 from src.analysis_memory_prompt import build_analysis_memory_section
 from src.storage import get_db
 from data_provider import DataFetcherManager
-from data_provider.base import is_bse_code, normalize_stock_code
+from data_provider.base import is_bse_code, is_hstech_code, normalize_stock_code
 from data_provider.realtime_types import ChipDistribution, RealtimeSource, safe_float
 from src.analyzer import (
     GeminiAnalyzer,
@@ -746,7 +746,7 @@ class StockAnalysisPipeline:
         Returns:
             AnalysisResult 或 None（如果分析失败）
         """
-        stock_name = code
+        stock_name = log_stock_name = code
         try:
             if _is_current_stock_cancelled():
                 return None
@@ -754,7 +754,7 @@ class StockAnalysisPipeline:
                 portfolio_context = getattr(self, "portfolio_context", None)
             if not isinstance(portfolio_context, dict):
                 portfolio_context = None
-            is_index = (
+            is_index = is_hstech_code(code) or (
                 analysis_target is not None
                 and analysis_target.asset_type == ParseStatus.INDEX
             )
@@ -788,7 +788,7 @@ class StockAnalysisPipeline:
             # 获取股票名称（先走轻量名称路径，后续若 realtime_quote 有 name 再覆盖）
             # 指数目标使用注册表中文显示名（matched_index.display_name），避免把
             # raw alias / canonical code / 六码机器码带入搜索查询（Story 1.5 V7）。
-            if is_index and analysis_target is not None:
+            if analysis_target is not None and analysis_target.asset_type == ParseStatus.INDEX:
                 index_name = getattr(
                     getattr(analysis_target, "matched_index", None),
                     "display_name",
@@ -2450,7 +2450,7 @@ class StockAnalysisPipeline:
                 return None
             report_language = normalize_report_language(getattr(self.config, "report_language", "zh"))
 
-            is_index = (
+            is_index = is_hstech_code(code) or (
                 analysis_target is not None
                 and analysis_target.asset_type == ParseStatus.INDEX
             )
